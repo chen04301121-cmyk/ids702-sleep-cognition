@@ -256,105 +256,46 @@ ggplot(
   theme_minimal()
 ```
 
+### 1.5 **Data Verification and Analytic Sample Preparation**
+
+```{r}
+# Verify raw dataset dimensions
+dim(hrs)
+
+# Verify required variables exist
+required_vars <- c(
+  "r16cog27", "r16sleeprt", "r16agey_e", "raeduc",
+  "r16wtcrnh", "rastratum", "rasecu"
+)
+
+stopifnot(all(required_vars %in% names(hrs)))
+
+# Check CSV parsing issues
+problems(hrs)
+
+# Verify categorical levels
+levels(hrs_weight$variables$r16sleeprt)
+levels(hrs_weight$variables$raeduc)
+
+# Verify survey design
+n_distinct(hrs_weight$variables$rastratum)
+n_distinct(
+  hrs_weight$variables$rastratum,
+  hrs_weight$variables$rasecu
+)
+```
+
 \newpage
 
 ## 2. **Linear Regression and Diagnostics**
 
-## Running Code
+### 2.1 Initial analysis
 
 ```{r}
-#Libraries 
-library(tidyverse)
-library(survey)
-library(srvyr)
-```
-
-```{r}
-hrs <- read_csv("randhrs2022_v1.csv")
-
-dim(hrs)
-```
-
-```{r}
-#Checking to ensure required variables are present 
-required_vars <- c(
-  "r16cog27",
-  "r16sleeprt",
-  "r16agey_e",
-  "raeduc",
-  "r16wtcrnh",
-  "rastratum",
-  "rasecu"
-)
-
-required_vars %in% names(hrs)
-```
-
-```{r}
-#Checking whether the parsing warning impacts presence of the seven variables 
-problems(hrs) %>%
-  filter(col %in% match(required_vars, names(hrs)))
-```
-
-```{r}
-#Summary of the relevant variables 
+# Summary of the relevant variables 
 hrs %>%
   select(all_of(required_vars)) %>%
   summary()
-```
-
-```{r}
-#Converting sleep quality and education into categorical factors
-hrs <- hrs %>%
-  mutate(
-    r16sleeprt = factor(
-      r16sleeprt,
-      levels = c(3, 2, 1),
-      labels = c("Low", "Medium", "High")
-    ),
-    raeduc = factor(
-      raeduc,
-      levels = c(1, 2, 3, 4, 5),
-      labels = c(
-        "Less than high school",
-        "GED",
-        "High school graduate",
-        "Some college",
-        "College and above"
-      )
-    )
-  )
-```
-
-```{r}
-#Verify recoding 
-table(hrs$r16sleeprt, useNA = "ifany")
-
-table(hrs$raeduc, useNA = "ifany")
-```
-
-```{r}
-#Verify order of factor levels 
-levels(hrs$r16sleeprt)
-
-levels(hrs$raeduc)
-```
-
-```{r}
-#Construct survey design object
-hrs_weight <- hrs %>%
-  filter(
-    !is.na(r16wtcrnh),
-    r16wtcrnh > 0,
-    !is.na(rastratum),
-    !is.na(rasecu)
-  ) %>%
-  as_survey_design(
-    ids = rasecu,
-    strata = rastratum,
-    weights = r16wtcrnh,
-    nest = TRUE
-  )
 ```
 
 ```{r}
@@ -397,7 +338,7 @@ hrs_analysis$variables %>%
   summary()
 ```
 
-### Multiple Linear Regression Analysis 
+### 2.2 Multiple Linear Regression Analysis
 
 ```{r}
 #Fit survey-weighted multiple linear regression
@@ -451,7 +392,7 @@ summary(model_reduced)
 confint(model_reduced, level = 0.95)
 ```
 
-## Model Assumptions and Assessment
+### 2.3 Model Assumptions and Assessment
 
 ### Linearity and Equal Variance
 
