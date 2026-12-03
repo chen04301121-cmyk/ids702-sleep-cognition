@@ -387,8 +387,7 @@ regTermTest(
 ```
 
 ```{r}
-summary(model_reduced)
-
+# Confidence Intervals
 confint(model_reduced, level = 0.95)
 ```
 
