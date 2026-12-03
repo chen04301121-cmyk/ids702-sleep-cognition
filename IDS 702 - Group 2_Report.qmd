@@ -529,6 +529,115 @@ range(fitted(model_linear))
 range(fitted(model_reduced))
 ```
 
+### Multicollinearity Assessment (VIF)
+
+```{r}
+# Function to calculate weighted VIF
+weighted_vif <- function(model, w) {
+  
+  # Extract predictor matrix and remove intercept
+  X <- model.matrix(model)[, -1, drop = FALSE]
+  
+  # Calculate weighted correlation matrix
+  R <- cov.wt(X, wt = w, cor = TRUE)$cor
+  
+  # Calculate variance inflation factors
+  vif_values <- diag(solve(R))
+  
+  return(vif_values)
+}
+```
+
+```{r}
+# Extract survey weights
+w <- weights(hrs_analysis)
+
+# Calculate VIF for full model
+vif_full <- weighted_vif(model_linear, w)
+
+round(vif_full, 3)
+```
+
+```{r}
+# Calculate VIF for reduced model
+vif_reduced <- weighted_vif(model_reduced, w)
+
+round(vif_reduced, 3)
+```
+
+```{r}
+# Center age at 70 years
+hrs_centered <- hrs_analysis %>%
+  mutate(age_centered = r16agey_e - 70)
+
+# Fit interaction model with centered age
+model_centered <- svyglm(
+  r16cog27 ~ r16sleeprt * age_centered + raeduc,
+  design = hrs_centered,
+  family = gaussian()
+)
+
+# Calculate weighted VIF
+vif_centered <- weighted_vif(
+  model_centered,
+  weights(hrs_centered)
+)
+
+round(vif_centered, 3)
+```
+
+```{r}
+library(MASS)
+library(svydiags)
+```
+
+```{r}
+# Create copies of both models
+model_linear_cook <- model_linear
+model_reduced_cook <- model_reduced
+
+# Convert underlying data to standard data frames
+model_linear_cook$data <- as.data.frame(model_linear$data)
+
+model_reduced_cook$data <- as.data.frame(model_reduced$data)
+```
+
+```{r}
+# Assess influential observations for reduced model
+
+cook_reduced <- svyCooksD(
+  mobj = model_reduced_cook,
+  stvar = "rastratum",
+  clvar = "rasecu",
+  doplot = TRUE
+)
+
+summary(cook_reduced)
+```
+
+```{r}
+# Assess influential observations for full model
+
+cook_full <- svyCooksD(
+  mobj = model_linear_cook,
+  stvar = "rastratum",
+  clvar = "rasecu",
+  doplot = TRUE
+)
+
+summary(cook_full)
+```
+
+```{r}
+# Number of potentially influential observations
+sum(cook_full > 3)
+sum(cook_reduced > 3)
+
+# Percentage of potentially influential observations
+mean(cook_full > 3) * 100
+mean(cook_reduced > 3) * 100
+```
+
 ## 3. **Ordinal Regression and Diagnostics**
 
 ### 3.1 Prepare ordinal outcome
