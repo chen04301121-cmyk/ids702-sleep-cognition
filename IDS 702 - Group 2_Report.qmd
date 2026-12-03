@@ -132,7 +132,7 @@ hrs_weight <- hrs_weight %>%
 
 # Inspect relevant variables
 hrs_weight$variables %>%
-  select(r16cog27, r16sleeprt, r16agey_e, raeduc) %>%
+  dplyr::select(r16cog27, r16sleeprt, r16agey_e, raeduc) %>%
   glimpse()
 
 # Check missing values (unweighted counts)
@@ -296,7 +296,7 @@ n_distinct(
 ```{r}
 # Summary of the relevant variables 
 hrs %>%
-  select(all_of(required_vars)) %>%
+  dplyr::select(all_of(required_vars)) %>%
   summary()
 ```
 
@@ -331,7 +331,7 @@ degf(hrs_analysis)
 
 #Verify no missing values remain in model variables
 hrs_analysis$variables %>%
-  select(
+  dplyr::select(
     r16cog27,
     r16sleeprt,
     r16agey_e,
