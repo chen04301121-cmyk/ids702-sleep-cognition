@@ -537,9 +537,11 @@ range(fitted(model_reduced))
 ```{r}
 # Packages used in this section
 library(MASS)           # polr(): ordinal logistic regression
+library(nnet)           # multinom(): multinomial model for comparison
 library(brant)          # brant(): proportional odds test
 library(generalhoslem)  # lipsitz.test(): goodness-of-fit test
-# NOTE: MASS masks dplyr::select(); use dplyr::select() after this point
+# NOTE: MASS masks dplyr::select() and generalhoslem masks dplyr::rename();
+# use dplyr::select() / dplyr::rename() after this point
 
 # Group cognitive score into Langa-Weir categories (worst -> best)
 # and center age at 65 (1 unit = 10 years)
@@ -558,11 +560,12 @@ hrs_ord <- hrs_weight %>%
   ) %>%
   filter(!is.na(r16cog27), !is.na(r16sleeprt), !is.na(r16agey_e), !is.na(raeduc))
 
-# Plain data frame of the same sample, for the class diagnostic tests
+# Plain data frame of the same sample, for the unweighted class diagnostics
 ord_df <- hrs_ord$variables
 
-# Sample size and distribution of cognitive status (unweighted)
+# Sample size, survey degrees of freedom, and distribution of cognitive status
 nrow(ord_df)
+degf(hrs_ord)
 table(ord_df$cog_status)
 ```
 
@@ -572,52 +575,133 @@ table(ord_df$cog_status)
 # Main model: survey-weighted proportional odds model
 fit_ord_w <- svyolr(cog_status ~ r16sleeprt * age10 + raeduc, design = hrs_ord)
 summary(fit_ord_w)
-
-# Odds ratios with 95% confidence intervals
-round(exp(cbind(OR = coef(fit_ord_w), confint(fit_ord_w))), 2)
 ```
 
-### 3.3 Unweighted model for diagnostics
+```{r}
+# Full regression table: odds ratios, 95% CIs, and survey-adjusted Wald p-values
+# (t statistics compared with a t distribution using the design degrees of freedom)
+ord_coef <- summary(fit_ord_w)$coefficients
+p_value  <- 2 * pt(abs(ord_coef[, "t value"]), df = degf(hrs_ord), lower.tail = FALSE)
+
+ord_table <- data.frame(
+  OR      = exp(coef(fit_ord_w)),
+  exp(confint(fit_ord_w)),
+  p_value = p_value,
+  check.names = FALSE
+)
+knitr::kable(ord_table, digits = 3,
+             caption = "Survey-weighted ordinal regression (odds ratios)")
+```
+
+### 3.3 Survey-adjusted test for the interaction
 
 ```{r}
-# The Brant, likelihood ratio, and Lipsitz tests from class work on polr()
-# models, not on survey-weighted models, so we run them on the unweighted
-# model fit to the same sample
-fit_ord <- polr(cog_status ~ r16sleeprt * age10 + raeduc, data = ord_df, Hess = TRUE)
+# Does the sleep x age interaction improve the weighted model?
+regTermTest(fit_ord_w, ~ r16sleeprt:age10, method = "Wald")
+```
 
-# Compare weighted vs. unweighted odds ratios (they should be similar)
+### 3.4 Proportional odds assumption
+
+```{r}
+#| fig-height: 3
+#| fig-width: 8
+# Graphical check: fit the two cumulative splits as weighted logistic models
+hrs_ord <- hrs_ord %>%
+  mutate(
+    cind_or_better = as.numeric(cog_status >= "CIND"),    # P(Y >= CIND)
+    normal         = as.numeric(cog_status == "Normal")   # P(Y >= Normal)
+  )
+
+fit_cum1 <- svyglm(cind_or_better ~ r16sleeprt * age10 + raeduc,
+                   design = hrs_ord, family = quasibinomial())
+fit_cum2 <- svyglm(normal ~ r16sleeprt * age10 + raeduc,
+                   design = hrs_ord, family = quasibinomial())
+
+# Predicted logits across sleep quality (age 65, high school graduate)
+# and across education (age 65, low sleep quality)
+sleep_grid <- data.frame(
+  r16sleeprt = factor(c("Low", "Medium", "High"), levels = levels(ord_df$r16sleeprt)),
+  age10 = 0,
+  raeduc = factor("High school graduate", levels = levels(ord_df$raeduc))
+)
+educ_grid <- data.frame(
+  r16sleeprt = factor("Low", levels = levels(ord_df$r16sleeprt)),
+  age10 = 0,
+  raeduc = factor(levels(ord_df$raeduc), levels = levels(ord_df$raeduc))
+)
+
+logit_df <- bind_rows(
+  sleep_grid %>% mutate(predictor = "Sleep quality", level = r16sleeprt,
+                        `CIND or better` = as.numeric(predict(fit_cum1, newdata = sleep_grid)),
+                        `Normal`         = as.numeric(predict(fit_cum2, newdata = sleep_grid))),
+  educ_grid %>% mutate(predictor = "Education", level = raeduc,
+                       `CIND or better` = as.numeric(predict(fit_cum1, newdata = educ_grid)),
+                       `Normal`         = as.numeric(predict(fit_cum2, newdata = educ_grid)))
+) %>%
+  mutate(level = factor(level, levels = c(levels(ord_df$r16sleeprt), levels(ord_df$raeduc)))) %>%
+  pivot_longer(c(`CIND or better`, `Normal`), names_to = "cut_point", values_to = "logit")
+
+# Approximately parallel lines support the proportional odds assumption
+ggplot(logit_df, aes(x = level, y = logit, color = cut_point, group = cut_point)) +
+  geom_point() +
+  geom_line() +
+  facet_wrap(~ predictor, scales = "free_x") +
+  labs(
+    title = "Estimated Logits for Each Cumulative Split",
+    x = NULL,
+    y = "Estimated logit",
+    color = "Cut point"
+  ) +
+  scale_x_discrete(labels = scales::label_wrap(12)) +
+  theme_minimal()
+```
+
+```{r}
+# Formal check (class method): Brant test on the unweighted model,
+# because brant() only works with polr() models
+fit_ord <- polr(cog_status ~ r16sleeprt * age10 + raeduc, data = ord_df, Hess = TRUE)
+brant(fit_ord)
+
+# Weighted vs. unweighted odds ratios (similar values support using the
+# unweighted model for these diagnostics)
 round(cbind(
   weighted   = exp(coef(fit_ord_w))[names(coef(fit_ord))],
   unweighted = exp(coef(fit_ord))
 ), 2)
 ```
 
-### 3.4 Likelihood ratio test for the interaction
+### 3.5 Goodness of fit and comparison with a multinomial model
 
 ```{r}
-# Does adding the sleep x age interaction improve the model?
-fit_ord_noint <- polr(cog_status ~ r16sleeprt + age10 + raeduc, data = ord_df, Hess = TRUE)
-anova(fit_ord_noint, fit_ord)
-```
-
-### 3.5 Proportional odds assumption (Brant test)
-
-```{r}
-# H0: each predictor has the same effect at every cut point
-brant(fit_ord)
-```
-
-### 3.6 Goodness of fit (Lipsitz test)
-
-```{r}
-# H0: the model fits the data well
+# Lipsitz goodness-of-fit test (unweighted model); H0: the model fits well
 lipsitz.test(fit_ord)
 ```
 
-### 3.7 Predicted probabilities
+```{r}
+# Supplementary diagnostic: does the more flexible multinomial model
+# (no ordering, no proportional odds) fit much better than the ordinal model?
+fit_multi <- multinom(cog_status ~ r16sleeprt * age10 + raeduc,
+                      data = ord_df, trace = FALSE)
+
+ll_ord   <- logLik(fit_ord)
+ll_multi <- logLik(fit_multi)
+lr_stat  <- as.numeric(2 * (ll_multi - ll_ord))
+lr_df    <- attr(ll_multi, "df") - attr(ll_ord, "df")
+
+data.frame(
+  model  = c("Ordinal (polr)", "Multinomial"),
+  logLik = c(as.numeric(ll_ord), as.numeric(ll_multi)),
+  df     = c(attr(ll_ord, "df"), attr(ll_multi, "df")),
+  AIC    = c(AIC(fit_ord), AIC(fit_multi))
+)
+c(LR_statistic = lr_stat, df = lr_df,
+  p_value = pchisq(lr_stat, df = lr_df, lower.tail = FALSE))
+```
+
+### 3.6 Predicted probabilities with 95% confidence intervals
 
 ```{r}
-#| fig-height: 3
+#| fig-height: 3.5
 #| fig-width: 8
 # Weighted polr() gives the same estimates as svyolr() and has predict();
 # weights are rescaled to mean 1 so the optimizer is stable
@@ -636,19 +720,45 @@ new_data <- expand_grid(
 ) %>%
   mutate(age10 = (r16agey_e - 65) / 10)
 
-# Predicted probability of each cognitive status
-pred_probs <- cbind(new_data, predict(fit_ord_pw, newdata = new_data, type = "probs")) %>%
-  pivot_longer(c(Dementia, CIND, Normal), names_to = "cog_status", values_to = "prob") %>%
-  mutate(cog_status = factor(cog_status, levels = c("Dementia", "CIND", "Normal")))
+# Point estimates
+pred_point <- predict(fit_ord_pw, newdata = new_data, type = "probs")
 
-ggplot(pred_probs, aes(x = r16agey_e, y = prob, color = r16sleeprt)) +
+# Survey-adjusted 95% CIs: draw 1,000 coefficient sets from the weighted model's
+# design-based covariance matrix and recompute the predicted probabilities
+set.seed(702)
+draws    <- mvrnorm(1000, mu = coef(fit_ord_w), Sigma = vcov(fit_ord_w))
+beta_nm  <- names(fit_ord_pw$coefficients)
+zeta_nm  <- names(fit_ord_pw$zeta)
+fit_draw <- fit_ord_pw
+sim_probs <- sapply(seq_len(nrow(draws)), function(i) {
+  fit_draw$coefficients <- draws[i, beta_nm]
+  fit_draw$zeta         <- draws[i, zeta_nm]
+  as.vector(predict(fit_draw, newdata = new_data, type = "probs"))
+})
+
+pred_probs <- expand_grid(
+  cog_status = c("Dementia", "CIND", "Normal"),
+  row = seq_len(nrow(new_data))
+) %>%
+  mutate(
+    r16sleeprt = new_data$r16sleeprt[row],
+    r16agey_e  = new_data$r16agey_e[row],
+    prob       = as.vector(pred_point),
+    lower      = apply(sim_probs, 1, quantile, probs = 0.025),
+    upper      = apply(sim_probs, 1, quantile, probs = 0.975),
+    cog_status = factor(cog_status, levels = c("Dementia", "CIND", "Normal"))
+  )
+
+ggplot(pred_probs, aes(x = r16agey_e, y = prob, color = r16sleeprt, fill = r16sleeprt)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.15, color = NA) +
   geom_line(linewidth = 1) +
   facet_wrap(~ cog_status, scales = "free_y") +
   labs(
-    title = "Predicted Probability of Each Cognitive Status",
+    title = "Predicted Probability of Each Cognitive Status (95% CI)",
     x = "Age (years)",
     y = "Predicted probability",
-    color = "Sleep quality"
+    color = "Sleep quality",
+    fill = "Sleep quality"
   ) +
   theme_minimal()
 ```
