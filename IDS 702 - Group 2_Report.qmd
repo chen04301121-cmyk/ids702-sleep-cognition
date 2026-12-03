@@ -1,5 +1,5 @@
 ---
-title: "IDS 702 Project Proposal"
+title: "IDS 702 Final Project Group 2"
 author: "Nada Ali, Chen Liu, Viola Thadtanone"
 execute:
   echo: FALSE
