@@ -781,17 +781,19 @@ The intended audience oversees public health promotion and disease prevention in
 
 ### 1. Executive Summary
 
-Cognitive health is an important consideration for organizations supporting aging populations. Using data from the 2022 Health and Retirement Study (HRS), this study examines whether self-reported sleep quality is associated with cognitive performance after accounting for age and education level, and whether this association varies by age. The findings aim to inform state public health departments in determining whether to incorporate sleep health education into existing healthy aging programs.
+Cognitive health is an important consideration for organizations supporting aging populations. Using data from the 2022 Health and Retirement Study (HRS),[^1] this study examines whether self-reported sleep quality is associated with cognitive performance after accounting for age and education level, and whether this association varies by age. The findings aim to inform state public health departments in determining whether to incorporate sleep health education into existing healthy aging programs.
+
+[^1]: RAND HRS Longitudinal File 2022 (Version 2). Health and Retirement Study, University of Michigan. <https://hrsdata.isr.umich.edu/data-products/rand>
 
 Survey-weighted multiple linear regression analysis of 11,791 respondents indicates that high sleep quality is significantly associated with better cognitive performance, even after accounting for age and education. However, there is insufficient evidence that this association varies by age. Based on these findings, we recommend incorporating sleep health education into existing healthy aging programs and evaluating its effectiveness before broader implementation. Further research is needed to establish causal relationships and account for other health-related factors.
 
 ### 2. Background and Motivation
 
-Previous studies have identified associations between sleep quality and cognitive performance among older adults (Gildner et al., 2014).[^1] However, evidence remains mixed, as McSorley et al. (2019) found little association between self-reported sleep characteristics and cognitive function among older U.S. adults.[^2] Unlike age and educational background, sleep quality is a potentially modifiable factor that public health departments may address through wellness programs and health education.
+Previous studies have identified associations between sleep quality and cognitive performance among older adults (Gildner et al., 2014).[^2] However, evidence remains mixed, as McSorley et al. (2019) found little association between self-reported sleep characteristics and cognitive function among older U.S. adults.[^3] Unlike age and educational background, sleep quality is a potentially modifiable factor that public health departments may address through wellness programs and health education.
 
-[^1]: Gildner et al. (2014). *Associations Between Sleep Duration, Sleep Quality, and Cognitive Test Performance Among Older Adults From Six Middle Income Countries.* <https://doi.org/10.5664/jcsm.3782>
+[^2]: Gildner et al. (2014). *Associations Between Sleep Duration, Sleep Quality, and Cognitive Test Performance Among Older Adults From Six Middle Income Countries.* <https://doi.org/10.5664/jcsm.3782>
 
-[^2]: McSorley et al. (2019). *Associations of Sleep Characteristics With Cognitive Function and Decline Among Older Adults.* <https://pubmed.ncbi.nlm.nih.gov/30759177>
+[^3]: McSorley et al. (2019). *Associations of Sleep Characteristics With Cognitive Function and Decline Among Older Adults.* <https://pubmed.ncbi.nlm.nih.gov/30759177>
 
 Preliminary survey-weighted analysis indicates slightly higher median cognitive scores among respondents with high sleep quality, although scores overlap substantially across all three groups. Cognitive scores also tend to decrease with age. These findings motivate further analysis accounting for age and education.
 
@@ -843,24 +845,24 @@ These recommendations should be considered in light of several limitations, incl
 
 \newpage
 
-## PART 2 — Technical Appendix
+## PART 2 — TECHNICAL APPENDIX
 
 ### A1. Data
 
 #### A1.1 Initial Data Cleansing and Preparation with Python
 
-Data were extracted from the RAND HRS Longitudinal File 2022 (Version 2), retaining time-invariant characteristics, Wave 16 (2022) variables, and relevant survey design variables. Records with entirely missing Wave 16 respondent and spouse information were screened for exclusion as summarized in Table 1.
+Data were extracted from the RAND HRS Longitudinal File 2022 (Version 2), retaining time-invariant characteristics, Wave 16 (2022) variables, and relevant survey design variables. Records with missing or non-positive Wave 16 survey weights or missing sampling design information were excluded, as summarized in Table 1.
 
 ```{r}
 #| echo: false
 #| label: tbl-cleaning-summary
-#| tbl-cap: "Summary of Survey Eligibility Screening in HRS Wave 16"
+#| tbl-cap: "Summary of Sample Selection in HRS Wave 16"
 
 data.frame(
   Description = c(
-    "Original records",
-    "Excluded during survey eligibility screening",
-    "Remaining eligible respondents"
+    "Original",
+    "Excluded",
+    "Remaining"
   ),
   Count = format(
     c(
@@ -1247,9 +1249,9 @@ Modified Cook's distance was used to assess potentially influential observations
 
 #### **A3.1 Proportional Odds Model**
 
-As a complement to the linear model, the 27-point cognitive score was categorized into three ordered Langa–Weir categories: dementia (0–6), cognitive impairment without dementia (CIND, 7–11), and normal cognition (12–27).[^3] A survey-weighted proportional odds model was fitted with sleep quality, age (centered at 65 and measured in 10-year units), education, and a sleep × age interaction, accounting for the complex HRS survey design.
+As a complement to the linear model, the 27-point cognitive score was categorized into three ordered Langa–Weir categories: dementia (0–6), cognitive impairment without dementia (CIND, 7–11), and normal cognition (12–27).[^4] A survey-weighted proportional odds model was fitted with sleep quality, age (centered at 65 and measured in 10-year units), education, and a sleep × age interaction, accounting for the complex HRS survey design.
 
-[^3]: Crimmins et al. (2011). *Assessment of Cognition Using Surveys and Neuropsychological Assessment.* <https://doi.org/10.1093/geronb/gbr048>
+[^4]: Crimmins et al. (2011). *Assessment of Cognition Using Surveys and Neuropsychological Assessment.* <https://doi.org/10.1093/geronb/gbr048>
 
 $$
     \begin{aligned}
