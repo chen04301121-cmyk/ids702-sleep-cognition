@@ -781,9 +781,9 @@ The intended audience oversees public health promotion and disease prevention in
 
 ### 1. Executive Summary
 
-Cognitive health is an important consideration for organizations supporting aging populations. Using data from the 2022 Health and Retirement Study (HRS), this study examines whether self-reported sleep quality is associated with cognitive performance after accounting for age and education level, and whether this association varies by age.
+Cognitive health is an important consideration for organizations supporting aging populations. Using data from the 2022 Health and Retirement Study (HRS), this study examines whether self-reported sleep quality is associated with cognitive performance after accounting for age and education level, and whether this association varies by age. The findings aim to inform state public health departments in determining whether to incorporate sleep health education into existing healthy aging programs.
 
-Survey-weighted multiple linear regression analysis of 11,791 respondents indicates that high sleep quality is significantly associated with better cognitive performance, even after accounting for age and education. However, there is insufficient evidence that this association varies by age. These findings highlight the potential relevance of sleep health in supporting cognitive well-being among aging populations and may inform public health and wellness initiatives. Nevertheless, further research is needed to establish causal relationships and account for other health-related factors.
+Survey-weighted multiple linear regression analysis of 11,791 respondents indicates that high sleep quality is significantly associated with better cognitive performance, even after accounting for age and education. However, there is insufficient evidence that this association varies by age. Based on these findings, we recommend incorporating sleep health education into existing healthy aging programs and evaluating its effectiveness before broader implementation. Further research is needed to establish causal relationships and account for other health-related factors.
 
 ### 2. Background and Motivation
 
@@ -825,7 +825,7 @@ ggplot(
 
 ### 3. Key Findings
 
-Both survey-weighted multiple linear regression and ordinal regression analyses were conducted using 11,791 respondents from Wave 16 (2022) of the Health and Retirement Study. Multiple linear regression was selected as the primary model because it retains the original cognitive scores and provides more straightforward interpretations, while assessments of the ordinal model raised concerns about its assumptions and fit.
+Both survey-weighted multiple linear regression and ordinal regression analyses were conducted using 11,791 respondents from Wave 16 (2022) of the Health and Retirement Study. Multiple linear regression was selected as the primary model because it retains the original cognitive scores and provides more straightforward interpretations, while ordinal regression was conducted as a supplementary analysis.
 
 After controlling for age and education level, sleep quality was found to be significantly associated with cognitive performance (p \< 0.001). However, there was insufficient evidence that this association varies by age (p = 0.607).
 
@@ -837,15 +837,9 @@ Overall, these findings indicate a positive association between high sleep quali
 
 ### 4. Recommendations and Limitations
 
-Based on our findings, state public health departments should consider incorporating sleep health education and the promotion of healthy sleep habits into existing healthy aging programs. We recommend evaluating these initiatives before committing to broader implementation, as our findings establish an association rather than a causal relationship.
+Based on our findings, state public health departments should consider incorporating sleep health education and the promotion of healthy sleep habits into existing healthy aging programs. We recommend evaluating these initiatives before committing to broader implementation.
 
-#### **4.1 Limitations**
-
-- **Dependent Observations from Survey Design** - Although our analysis accounts for the complex HRS survey design, potential household-level dependence remains a consideration. Excluding incomplete observations may introduce selection bias, while self-reported sleep quality may introduce measurement bias.
-
-- **Cross-Sectional Analysis** - Our analysis identifies associations rather than causal relationships. Future research could incorporate multiple survey waves or randomized controlled trials to examine whether improvements in sleep quality lead to better cognitive outcomes.
-
-- **Other Potential Confounding Factors** - Other health-related factors, including diabetes, hypertension, and depressive symptoms, may influence both sleep quality and cognitive performance. Future research should account for these potential confounders.
+These recommendations should be considered in light of several limitations, including potential selection and measurement bias, other health-related factors, and the cross-sectional nature of the study. Our findings establish an association rather than a causal relationship. Further research is needed to determine whether improvements in sleep quality lead to better cognitive outcomes.
 
 \newpage
 
@@ -1493,3 +1487,11 @@ ggplot(
     plot.margin = margin(2, 2, 2, 2)
   )
 ```
+
+#### **A4. Limitations and Future Analysis**
+
+- **Dependent Observations and Potential Bias** — Although our analysis accounts for the complex HRS survey design, potential household-level dependence remains a consideration. Excluding incomplete observations may introduce selection bias, while self-reported sleep quality may introduce measurement bias. Future analyses could further investigate household-level dependence, missing-data patterns, and alternative measures of sleep quality.
+
+- **Cross-Sectional Analysis** — Our analysis identifies associations rather than causal relationships. Future research could incorporate multiple survey waves or randomized controlled trials to examine whether improvements in sleep quality lead to better cognitive outcomes.
+
+- **Other Potential Confounding Factors** — Other health-related factors, including diabetes, hypertension, and depressive symptoms, may influence both sleep quality and cognitive performance. Future research should account for these potential confounders.
