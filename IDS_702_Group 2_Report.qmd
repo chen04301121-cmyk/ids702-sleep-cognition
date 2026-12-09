@@ -909,6 +909,13 @@ data.frame(
     booktabs = TRUE,
     align = c("l", "r"),
     row.names = FALSE
+  ) %>%
+  kableExtra::footnote(
+    general = "Missing counts may overlap between variables.",
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
   )
 ```
 
@@ -1243,7 +1250,7 @@ Given the nonsignificant interaction and negligible difference in model performa
 
 Multicollinearity was observed in the full model for sleep-quality indicators and their corresponding age interaction terms, with VIF values exceeding 130. After centering age at 70 years, all VIF values decreased below 5, except for age (VIF = 6.802). The reduced model showed VIF values ranging from 1.021 to 3.038, suggesting no substantial multicollinearity.
 
-Modified Cook's distance was used to assess potentially influential observations while accounting for the complex survey design. Using a reference threshold of 3, 19.19% of observations were flagged in the full model, compared with 2.10% in the reduced model. The reduced model therefore showed fewer potentially influential observations.
+Modified Cook's distance was used to assess potentially influential observations while accounting for the complex survey design. Using a reference threshold of 3, 19.19% of observations were flagged in the full model, compared with 2.10% in the reduced model. The reduced model therefore showed fewer potentially influential observations. All observations were retained in the final analysis, as potentially influential observations were not identified as erroneous records.
 
 ### **A3. Ordinal Regression**
 
