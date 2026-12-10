@@ -833,14 +833,43 @@ After controlling for age and education level, sleep quality was found to be sig
 
 Holding age and education level constant, respondents with high sleep quality had expected cognitive scores 0.759 points higher than respondents with low sleep quality (95% CI: 0.493–1.025, p \< 0.001). Respondents with medium sleep quality had expected cognitive scores 0.180 points higher than those with low sleep quality; however, this difference was not statistically significant (95% CI: −0.090–0.449, p = 0.188). Although statistically significant, the estimated difference of 0.759 points is modest relative to the 27-point cognitive scale, and its practical significance remains uncertain. This supports further evaluation before broader implementation of sleep health initiatives.
 
-| Sleep quality (vs. low) | Estimate |     95% CI      | P-value |
-|:------------------------|---------:|:---------------:|--------:|
-| Medium                  |    0.180 | −0.090 to 0.449 |   0.188 |
-| High                    |    0.759 | 0.493 to 1.025  | \<0.001 |
+```{r}
+#| echo: false
+#| label: tbl-adjusted-differences
+#| tbl-cap: "Adjusted Differences in Cognitive Scores by Sleep Quality"
 
-: Adjusted Differences in Cognitive Scores by Sleep Quality
-
-*Note: Estimates are adjusted for age and educational attainment.*
+modelsummary::get_estimates(model_reduced) %>%
+  filter(term %in% c("r16sleeprtMedium", "r16sleeprtHigh")) %>%
+  transmute(
+    `Sleep quality (vs. low)` = dplyr::recode(
+      term,
+      "r16sleeprtMedium" = "Medium",
+      "r16sleeprtHigh" = "High"
+    ),
+    Estimate = sprintf("%.3f", estimate),
+    `95% CI` = sprintf("%.3f to %.3f", conf.low, conf.high),
+    `P-value` = ifelse(
+      p.value < 0.001, "<0.001", sprintf("%.3f", p.value)
+    )
+  ) %>%
+  knitr::kable(
+    booktabs = TRUE,
+    row.names = FALSE,
+    align = c("l", "r", "c", "r")
+  ) %>%
+  kableExtra::kable_styling(
+    latex_options = "hold_position",
+    position = "center",
+    font_size = 10
+  ) %>%
+  kableExtra::footnote(
+    general = "Estimates are adjusted for age and educational attainment.",
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
+  )
+```
 
 Each additional year of age was associated with a 0.136-point decrease in expected cognitive score, holding sleep quality and education level constant. Moreover, higher educational attainment was positively associated with cognitive performance relative to respondents with less than a high school education.
 
@@ -899,7 +928,13 @@ data.frame(
   knitr::kable(
     booktabs = TRUE,
     align = c("l", "r"),
-    row.names = FALSE
+    row.names = FALSE,
+    longtable = FALSE
+  ) %>%
+  kableExtra::kable_styling(
+    latex_options = c("hold_position", "scale_down"),
+    position = "center",
+    font_size = 8
   ) %>%
   kableExtra::footnote(
     general = "Missing counts may overlap between variables.",
@@ -929,13 +964,23 @@ knitr::kable(
   ),
   align = c("l", "l", "r", "r"),
   booktabs = TRUE,
-  row.names = FALSE
+  row.names = FALSE,
+  longtable = FALSE
 ) %>%
+  kableExtra::kable_styling(
+    latex_options = c("hold_position", "scale_down"),
+    font_size = 8
+  ) %>%
   kableExtra::footnote(
-    general = "Respondent counts are unweighted, while percentages, means, and standard deviations are survey-weighted. Missing values were excluded separately for each variable.",
+    general = paste0(
+      "Respondent counts are unweighted, while percentages, ",
+      "means, and standard deviations are survey-weighted. ",
+      "Missing values were excluded separately for each variable."
+    ),
     general_title = "Note: ",
     footnote_as_chunk = TRUE,
-    threeparttable = TRUE
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
   )
 ```
 
@@ -1010,7 +1055,7 @@ C_i &= \beta_0 + \beta_1 M_i + \beta_2 H_i + \beta_3 A_i
 &\quad + \beta_8 M_i A_i + \beta_9 H_i A_i + \epsilon_i.
 \end{aligned}$$
 
-Here, $M_i$ and $H_i$ indicate medium and high sleep quality (reference: low), $A_i$ is age in years, and $\mathbf{E}_i$ contains education indicators (reference: less than high school). The reduced model omits the interaction terms. A survey-adjusted joint Wald test assessed the sleep × age interaction (p = 0.607); a second joint Wald test assessed sleep quality in the reduced model (p \< 0.001). Survey weights, strata and clusters were incorporated in both models.
+$M_i$ and $H_i$ indicate medium and high sleep quality, respectively, with low sleep quality serving as the reference category. $A_i$ represents age in years, and $\mathbf{E}_i$ contains education indicators, with less than high school education serving as the reference category. The reduced model omits the interaction terms. A survey-adjusted joint Wald test assessed the sleep × age interaction (p = 0.607), while a second joint Wald test assessed the overall association between sleep quality and cognitive performance in the reduced model (p \< 0.001). Survey weights, stratification, and clustering were incorporated in both models.
 
 ```{r}
 #| echo: false
@@ -1055,8 +1100,7 @@ modelsummary::get_estimates(model_linear) %>%
     general = paste0(
       "N = ", format(nobs(model_linear), big.mark = ","), ". ",
       "The model accounts for survey weights, stratification, ",
-      "and clustering. Reference categories are low sleep quality ",
-      "and less than high school education. Sleep-quality main effects ",
+      "and clustering. Sleep-quality main effects ",
       "are evaluated at age zero as age was not centered. ",
       "CI = confidence interval."
     ),
@@ -1108,9 +1152,7 @@ modelsummary::get_estimates(model_reduced) %>%
     general = paste0(
       "N = ", format(nobs(model_reduced), big.mark = ","), ". ",
       "The model accounts for survey weights, stratification, ",
-      "and clustering. Reference categories are low sleep quality ",
-      "and less than high school education. ",
-      "CI = confidence interval."
+      "and clustering. CI = confidence interval."
     ),
     general_title = "Note: ",
     footnote_as_chunk = TRUE,
@@ -1287,7 +1329,7 @@ Estimated logits from two survey-weighted cumulative logistic models showed depa
 #| warning: false
 #| label: fig-cumulative-logits
 #| fig-cap: "Estimated Logits for Each Cumulative Split"
-#| fig-height: 2
+#| fig-height: 1.7
 #| fig-width: 6.5
 #| fig-align: center
 #| fig-pos: "H"
@@ -1456,3 +1498,7 @@ ggplot(
 #### A4. Limitations and Future Analysis
 
 Potential household-level dependence, complete-case selection bias, and self-report measurement bias remain. Future analyses should examine household clustering, missing-data patterns, and alternative sleep measures. Because cross-sectional associations do not establish causality, longitudinal data or randomized trials could clarify temporal and causal relationships. Additional confounders, including diabetes, hypertension, and depressive symptoms, should be considered; survey-weighted multinomial regression could relax the ordinal proportional odds assumption.
+
+#### A5. Github Repository
+
+Github repository of this project can be found from <https://github.com/chen04301121-cmyk/ids702-sleep-cognition>
