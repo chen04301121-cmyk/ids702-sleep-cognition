@@ -1,0 +1,1458 @@
+---
+title: "Association Between Sleep Quality and Cognitive Performance Among Older Adults"
+author: "Nada Ali, Chen Liu, Viola Thadtanone"
+format:
+  pdf:
+    include-in-header:
+      text: |
+        \usepackage{threeparttable}
+        \usepackage{etoolbox}
+        \appto\TPTnoteSettings{\fontsize{6.5}{8}\selectfont}
+execute:
+  echo: FALSE
+  message: FALSE
+  warning: FALSE
+editor: visual
+---
+
+```{r}
+# Import library for python
+library(reticulate)
+py_require("pandas")
+```
+
+```{python}
+#| eval: true
+#| output: false
+# Clean up raw dataset to extract:
+# 1. Time-invariant variables
+# 2. Observations from wave 16
+
+import pandas as pd
+
+# Import Stata dataset
+randhrs2022 = pd.read_stata(
+    "randhrs1992_2022v2.dta",
+    convert_categoricals=False
+)
+
+# Standardize column names to lowercase
+randhrs2022.columns = randhrs2022.columns.str.lower()
+
+# Keep identifiers
+id_cols = ["hhidpn", "rahhidpn", "hhid", "pn"]
+
+# Survey weight and design variables
+survey_cols = [
+    "r16wtresp",
+    "r16wtcrnh",
+    "raestrat",
+    "raehsamp",
+    "stratum",
+    "secu"
+]
+
+# Keep identifiers, survey design, all-wave, and Wave 16 variables
+selected_cols = [
+    col for col in randhrs2022.columns
+    if col in id_cols
+    or col in survey_cols
+    or col.startswith(("ra", "sa", "ha", "r16", "s16", "h16"))
+]
+
+randhrs2022 = randhrs2022[selected_cols].copy()
+
+# Drop rows where all R16 and S16 values are NaN
+rs16_cols = [
+    col for col in randhrs2022.columns
+    if col.startswith(("r16", "s16"))
+]
+
+# Record sample size before exclusion
+n_before = len(randhrs2022)
+
+# Exclude missing observations
+randhrs2022 = randhrs2022.dropna(subset=rs16_cols, how="all")
+
+# Record sample size after exclusion
+n_after = len(randhrs2022)
+
+# Create data cleaning summary table
+cleaning_summary = pd.DataFrame({
+    "Description": [
+        "Original",
+        "Excluded",
+        "Remaining"
+    ],
+    "Count": [
+        n_before,
+        n_before - n_after,
+        n_after
+    ]
+})
+```
+
+```{r}
+#| include: false
+
+# Import required libraries
+library(tidyverse)
+library(survey)
+library(srvyr)
+library(MASS)
+library(svydiags)
+library(patchwork)
+library(modelsummary)
+library(kableExtra)
+library(nnet)
+library(brant)
+library(generalhoslem)
+
+# Prevent nested LaTeX number formatting
+options(modelsummary_format_numeric_latex = "plain")
+
+# Import dataset from Python
+hrs <- py$randhrs2022
+```
+
+```{r}
+#| include: false
+
+# Filter valid survey weights and recode categorical variables
+hrs_weight <- hrs %>%
+  filter(
+    !is.na(r16wtcrnh),
+    r16wtcrnh > 0,
+    !is.na(rastratum),
+    !is.na(rasecu)
+  ) %>%
+  mutate(
+    r16sleeprt = factor(
+      r16sleeprt,
+      levels = c(3, 2, 1),
+      labels = c("Low", "Medium", "High")
+    ),
+    raeduc = factor(
+      raeduc,
+      levels = c(1, 2, 3, 4, 5),
+      labels = c(
+        "Less than high school",
+        "GED",
+        "High school graduate",
+        "Some college",
+        "College and above"
+      )
+    )
+  ) %>%
+  as_survey_design(
+    ids = rasecu,
+    strata = rastratum,
+    weights = r16wtcrnh,
+    nest = TRUE
+  )
+```
+
+```{r}
+#| include: false
+# Identify missing values (unweighted counts)
+missing_summary <- hrs_weight$variables %>%
+  summarise(across(
+    c(r16cog27, r16sleeprt, r16agey_e, raeduc),
+    ~ sum(is.na(.x))
+  )) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Missing"
+  ) %>%
+  mutate(
+    Variable = dplyr::recode(
+      Variable,
+      r16cog27 = "Cognitive score",
+      r16sleeprt = "Sleep quality",
+      r16agey_e = "Age",
+      raeduc = "Education level"
+    )
+  )
+```
+
+```{r}
+#| include: false
+
+# Survey-Weighted Descriptive Statistics
+# Cognitive Score
+cog_summary <- hrs_weight %>%
+  summarise(
+    n = unweighted(sum(!is.na(r16cog27))),
+    mean = survey_mean(r16cog27, na.rm = TRUE, vartype = NULL),
+    sd = survey_sd(r16cog27, na.rm = TRUE, vartype = NULL)
+  )
+
+# Sleep Quality
+sleep_summary <- hrs_weight %>%
+  filter(!is.na(r16sleeprt)) %>%
+  group_by(r16sleeprt) %>%
+  summarise(
+    n = unweighted(n()),
+    percent = survey_mean(vartype = NULL) * 100
+  )
+
+# Age
+age_summary <- hrs_weight %>%
+  summarise(
+    n = unweighted(sum(!is.na(r16agey_e))),
+    mean = survey_mean(r16agey_e, na.rm = TRUE, vartype = NULL),
+    sd = survey_sd(r16agey_e, na.rm = TRUE, vartype = NULL)
+  )
+
+# Education
+educ_summary <- hrs_weight %>%
+  filter(!is.na(raeduc)) %>%
+  group_by(raeduc) %>%
+  summarise(
+    n = unweighted(n()),
+    percent = survey_mean(vartype = NULL) * 100
+  )
+
+# Combine descriptive statistics into one table
+descriptive_summary <- bind_rows(
+  cog_summary %>%
+    transmute(
+      Variable = "Cognitive score",
+      Level = "",
+      Count = format(n, big.mark = ","),
+      Mean_SD = sprintf("%.2f (%.2f)", mean, sd)
+    ),
+  
+  age_summary %>%
+    transmute(
+      Variable = "Age (years)",
+      Level = "",
+      Count = format(n, big.mark = ","),
+      Mean_SD = sprintf("%.2f (%.2f)", mean, sd)
+    ),
+  
+  sleep_summary %>%
+    transmute(
+      Variable = c("Sleep quality", "", ""),
+      Level = as.character(r16sleeprt),
+      Count = sprintf("%s (%.1f%%)", 
+                      format(n, big.mark = ","), percent),
+      Mean_SD = ""
+    ),
+  
+  educ_summary %>%
+    transmute(
+      Variable = c("Education level", "", "", "", ""),
+      Level = as.character(raeduc),
+      Count = sprintf("%s (%.1f%%)", 
+                      format(n, big.mark = ","), percent),
+      Mean_SD = ""
+    )
+)
+```
+
+```{r}
+#| include: false
+# Verify raw dataset dimensions
+dim(hrs)
+
+# Verify required variables exist
+required_vars <- c(
+  "r16cog27", "r16sleeprt", "r16agey_e", "raeduc",
+  "r16wtcrnh", "rastratum", "rasecu"
+)
+
+stopifnot(all(required_vars %in% names(hrs)))
+
+# Check CSV parsing issues
+problems(hrs)
+
+# Verify categorical levels
+levels(hrs_weight$variables$r16sleeprt)
+levels(hrs_weight$variables$raeduc)
+
+# Verify survey design
+n_distinct(hrs_weight$variables$rastratum)
+n_distinct(
+  hrs_weight$variables$rastratum,
+  hrs_weight$variables$rasecu
+)
+```
+
+```{r}
+#| include: false
+
+# Inspect survey design
+summary(hrs_weight)
+
+# Number of respondents retained
+nrow(hrs_weight$variables)
+
+# Survey design degrees of freedom
+degf(hrs_weight)
+```
+
+```{r}
+#| include: false
+
+# Restrict survey design to complete observations
+hrs_analysis <- hrs_weight %>%
+  filter(
+    !is.na(r16cog27),
+    !is.na(r16sleeprt),
+    !is.na(r16agey_e),
+    !is.na(raeduc)
+  )
+```
+
+```{r}
+#| include: false
+
+#Final sample size
+nrow(hrs_analysis$variables)
+
+#Survey design degrees of freedom
+degf(hrs_analysis)
+
+#Verify no missing values remain in model variables
+hrs_analysis$variables %>%
+  dplyr::select(
+    r16cog27,
+    r16sleeprt,
+    r16agey_e,
+    raeduc
+  ) %>%
+  summary()
+
+```
+
+```{r}
+#| include: false
+
+# Fit survey-weighted multiple linear regression
+model_linear <- svyglm(
+  r16cog27 ~ r16sleeprt * r16agey_e + raeduc,
+  design = hrs_analysis,
+  family = gaussian()
+)
+
+# Calculate 95% confidence intervals
+confint_linear <- confint(model_linear, level = 0.95)
+
+# Joint hypothesis test for interaction
+interaction_test <- regTermTest(
+  model_linear,
+  ~ r16sleeprt:r16agey_e,
+  method = "Wald"
+)
+```
+
+```{r}
+#| include: false
+
+# Fit reduced survey-weighted multiple linear regression
+model_reduced <- svyglm(
+  r16cog27 ~ r16sleeprt + r16agey_e + raeduc,
+  design = hrs_analysis,
+  family = gaussian()
+)
+
+# Joint Wald test for sleep quality
+sleep_test <- regTermTest(
+  model_reduced,
+  ~ r16sleeprt,
+  method = "Wald"
+)
+
+# Calculate 95% confidence intervals
+confint_reduced <- confint(model_reduced, level = 0.95)
+```
+
+```{r}
+#| include: false
+#| echo: false
+#| message: false
+#| warning: false
+#| label: fig-reduced-diagnostics
+#| fig-cap: "Diagnostic Plots for the Reduced Survey-Weighted Multiple Linear Regression Model. Note: The diagonal bands in the residuals versus fitted values plot are attributable to the discrete nature of the cognitive score, which ranges from 0 to 27."
+#| fig-height: 2
+#| fig-width: 6
+#| fig-align: center
+#| fig-pos: "H"
+
+# Extract fitted values and residuals for reduced model
+diagnostics_reduced <- data.frame(
+  fitted = fitted(model_reduced),
+  residuals = residuals(model_reduced, type = "response")
+)
+
+# Assess linearity and equal variance
+p1 <- ggplot(diagnostics_reduced, aes(x = fitted, y = residuals)) +
+  geom_point(alpha = 0.15, size = 0.3) +
+  geom_hline(
+    yintercept = 0,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_smooth(
+    method = "loess",
+    formula = y ~ x,
+    se = FALSE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Residuals vs. Fitted Values",
+    x = "Fitted Values",
+    y = "Residuals"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+# Assess normality of residuals
+p2 <- ggplot(diagnostics_reduced, aes(sample = residuals)) +
+  stat_qq(alpha = 0.3, size = 0.3) +
+  stat_qq_line(color = "red") +
+  labs(
+    title = "Normal Q-Q Plot",
+    x = "Theoretical Quantiles",
+    y = "Sample Quantiles"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+# Combine diagnostic plots side by side
+patchwork::wrap_plots(p1, p2, ncol = 2)
+```
+
+```{r}
+#| include: false
+
+# Model performance
+# Extract observed cognitive scores and survey weights
+y <- hrs_analysis$variables$r16cog27
+w <- weights(hrs_analysis)
+
+# Calculate weighted mean of cognitive scores
+y_mean <- weighted.mean(y, w)
+
+# Calculate total weighted sum of squares
+sst <- sum(w * (y - y_mean)^2)
+
+# Full model with interaction
+sse_linear <- sum(w * residuals(model_linear, type = "response")^2)
+
+r2_linear <- 1 - (sse_linear / sst)
+rmse_linear <- sqrt(sse_linear / sum(w))
+
+# Reduced model without interaction
+sse_reduced <- sum(w * residuals(model_reduced, type = "response")^2)
+
+r2_reduced <- 1 - (sse_reduced / sst)
+rmse_reduced <- sqrt(sse_reduced / sum(w))
+
+# Compare model performance
+model_performance <- data.frame(
+  Model = c("Full model", "Reduced model"),
+  Weighted_R2 = c(r2_linear, r2_reduced),
+  Weighted_RMSE = c(rmse_linear, rmse_reduced)
+)
+
+print(model_performance)
+
+# Check fitted value ranges
+range(fitted(model_linear))
+range(fitted(model_reduced))
+```
+
+```{r}
+#| include: false
+
+# Function to calculate weighted VIF
+weighted_vif <- function(model, w) {
+  
+  # Extract predictor matrix and remove intercept
+  X <- model.matrix(model)[, -1, drop = FALSE]
+  
+  # Calculate weighted correlation matrix
+  R <- cov.wt(X, wt = w, cor = TRUE)$cor
+  
+  # Calculate variance inflation factors
+  vif_values <- diag(solve(R))
+  
+  return(vif_values)
+}
+
+# Extract survey weights
+w <- weights(hrs_analysis)
+
+# Calculate weighted VIF for full and reduced models
+vif_full <- weighted_vif(model_linear, w)
+vif_reduced <- weighted_vif(model_reduced, w)
+
+# Center age at 70 years
+hrs_centered <- hrs_analysis %>%
+  mutate(age_centered = r16agey_e - 70)
+
+# Fit interaction model with centered age
+model_centered <- svyglm(
+  r16cog27 ~ r16sleeprt * age_centered + raeduc,
+  design = hrs_centered,
+  family = gaussian()
+)
+
+# Calculate weighted VIF for centered model
+vif_centered <- weighted_vif(
+  model_centered,
+  weights(hrs_centered)
+)
+
+# Inspect weighted VIF results
+round(vif_full, 3)
+round(vif_reduced, 3)
+round(vif_centered, 3)
+```
+
+```{r}
+#| include: false
+
+# Create copies of both models
+model_linear_cook <- model_linear
+model_reduced_cook <- model_reduced
+
+# Convert underlying data to standard data frames
+model_linear_cook$data <- as.data.frame(model_linear$data)
+model_reduced_cook$data <- as.data.frame(model_reduced$data)
+
+# Assess influential observations for full model
+cook_full <- svyCooksD(
+  mobj = model_linear_cook,
+  stvar = "rastratum",
+  clvar = "rasecu",
+  doplot = TRUE
+)
+
+# Assess influential observations for reduced model
+cook_reduced <- svyCooksD(
+  mobj = model_reduced_cook,
+  stvar = "rastratum",
+  clvar = "rasecu",
+  doplot = TRUE
+)
+
+# Inspect Cook's distance distributions
+summary(cook_full)
+summary(cook_reduced)
+
+# Number of potentially influential observations
+sum(cook_full > 3)
+sum(cook_reduced > 3)
+
+# Percentage of potentially influential observations
+mean(cook_full > 3) * 100
+mean(cook_reduced > 3) * 100
+```
+
+```{r}
+#| include: false
+
+# Group cognitive scores into ordered Langa-Weir categories
+# and center age at 65 in 10-year units
+hrs_ord <- hrs_analysis %>%
+  mutate(
+    cog_status = factor(
+      case_when(
+        r16cog27 <= 6  ~ "Dementia",
+        r16cog27 <= 11 ~ "CIND",
+        TRUE           ~ "Normal"
+      ),
+      levels = c("Dementia", "CIND", "Normal"),
+      ordered = TRUE
+    ),
+    age10 = (r16agey_e - 65) / 10
+  )
+
+# Extract data for unweighted model diagnostics
+ord_df <- hrs_ord$variables
+
+# Verify sample size and cognitive status distribution
+nrow(ord_df)
+degf(hrs_ord)
+table(ord_df$cog_status)
+```
+
+```{r}
+#| include: false
+
+# Fit survey-weighted proportional odds model
+fit_ord_w <- svyolr(
+  cog_status ~ r16sleeprt * age10 + raeduc,
+  design = hrs_ord
+)
+
+# Extract regression coefficients, excluding cut-point intercepts
+ord_coef <- summary(fit_ord_w)$coefficients
+ord_coef <- ord_coef[names(coef(fit_ord_w)), , drop = FALSE]
+
+# Calculate survey-adjusted Wald p-values
+p_value <- 2 * pt(
+  abs(ord_coef[, "t value"]),
+  df = degf(hrs_ord),
+  lower.tail = FALSE
+)
+
+# Calculate confidence intervals
+ord_ci <- confint(fit_ord_w)
+ord_ci <- ord_ci[rownames(ord_coef), , drop = FALSE]
+
+# Create regression results table
+ord_table <- data.frame(
+  term = rownames(ord_coef),
+  estimate = ord_coef[, "Value"],
+  std.error = ord_coef[, "Std. Error"],
+  OR = exp(ord_coef[, "Value"]),
+  conf.low = exp(ord_ci[, 1]),
+  conf.high = exp(ord_ci[, 2]),
+  p.value = p_value,
+  row.names = NULL
+)
+
+# Survey-adjusted joint Wald test for interaction
+ord_interaction_test <- regTermTest(
+  fit_ord_w,
+  ~ r16sleeprt:age10,
+  method = "Wald"
+)
+```
+
+```{r}
+#| include: false
+
+# Construct the two cumulative outcome splits
+hrs_ord <- hrs_ord %>%
+  mutate(
+    cind_or_better = as.numeric(cog_status >= "CIND"),
+    normal = as.numeric(cog_status == "Normal")
+  )
+
+# Fit survey-weighted cumulative logistic models
+fit_cum1 <- svyglm(
+  cind_or_better ~ r16sleeprt * age10 + raeduc,
+  design = hrs_ord,
+  family = quasibinomial()
+)
+
+fit_cum2 <- svyglm(
+  normal ~ r16sleeprt * age10 + raeduc,
+  design = hrs_ord,
+  family = quasibinomial()
+)
+
+# Prediction grid for sleep quality
+# Age 65, high school graduate
+sleep_grid <- data.frame(
+  r16sleeprt = factor(
+    c("Low", "Medium", "High"),
+    levels = levels(ord_df$r16sleeprt)
+  ),
+  age10 = 0,
+  raeduc = factor(
+    "High school graduate",
+    levels = levels(ord_df$raeduc)
+  )
+)
+
+# Prediction grid for education
+# Age 65, low sleep quality
+educ_grid <- data.frame(
+  r16sleeprt = factor(
+    "Low",
+    levels = levels(ord_df$r16sleeprt)
+  ),
+  age10 = 0,
+  raeduc = factor(
+    levels(ord_df$raeduc),
+    levels = levels(ord_df$raeduc)
+  )
+)
+
+# Calculate estimated logits for each cumulative split
+logit_df <- bind_rows(
+  sleep_grid %>%
+    mutate(
+      predictor = "Sleep quality",
+      level = as.character(r16sleeprt),
+      `CIND or better` = as.numeric(
+        predict(fit_cum1, newdata = sleep_grid)
+      ),
+      `Normal` = as.numeric(
+        predict(fit_cum2, newdata = sleep_grid)
+      )
+    ),
+  educ_grid %>%
+    mutate(
+      predictor = "Education",
+      level = as.character(raeduc),
+      `CIND or better` = as.numeric(
+        predict(fit_cum1, newdata = educ_grid)
+      ),
+      `Normal` = as.numeric(
+        predict(fit_cum2, newdata = educ_grid)
+      )
+    )
+) %>%
+  mutate(
+    level = factor(
+      level,
+      levels = c(
+        levels(ord_df$r16sleeprt),
+        levels(ord_df$raeduc)
+      )
+    )
+  ) %>%
+  pivot_longer(
+    c(`CIND or better`, `Normal`),
+    names_to = "cut_point",
+    values_to = "logit"
+  )
+```
+
+```{r}
+#| include: false
+
+# Fit unweighted proportional odds model for formal diagnostics
+fit_ord <- polr(
+  cog_status ~ r16sleeprt * age10 + raeduc,
+  data = ord_df,
+  Hess = TRUE
+)
+
+# Brant test for proportional odds assumption
+brant(fit_ord)
+
+# Compare weighted and unweighted odds ratios
+round(cbind(
+  weighted = exp(coef(fit_ord_w))[names(coef(fit_ord))],
+  unweighted = exp(coef(fit_ord))
+), 2)
+
+# Lipsitz goodness-of-fit test
+lipsitz.test(fit_ord)
+
+# Fit multinomial model for supplementary comparison
+fit_multi <- multinom(
+  cog_status ~ r16sleeprt * age10 + raeduc,
+  data = ord_df,
+  trace = FALSE
+)
+
+# Extract model log-likelihoods
+ll_ord <- logLik(fit_ord)
+ll_multi <- logLik(fit_multi)
+
+# Compare ordinal and multinomial model performance
+ordinal_model_comparison <- data.frame(
+  model = c("Ordinal (polr)", "Multinomial"),
+  logLik = c(as.numeric(ll_ord), as.numeric(ll_multi)),
+  df = c(attr(ll_ord, "df"), attr(ll_multi, "df")),
+  AIC = c(AIC(fit_ord), AIC(fit_multi))
+)
+```
+
+**To**: Directors of Health Promotion and Disease Prevention at State Public Health Departments
+
+**From**: Master in Interdisciplinary Data Science (MIDS) Research Team
+
+**Date**: December 10, 2026
+
+**Subject**: Association Between Sleep Quality and Cognitive Performance Among Older Adults
+
+The intended audience oversees public health promotion and disease prevention initiatives at the state level. Readers are assumed to have a working knowledge of applied statistics, including confidence intervals and statistical significance, but no specialized expertise in statistical modeling.
+
+## PART I — DATA SCIENCE MEMO
+
+### 1. Executive Summary
+
+Cognitive health is an important consideration for organizations supporting aging populations. Using data from the 2022 Health and Retirement Study (HRS),[^1] this study examines whether self-reported sleep quality is associated with cognitive performance after accounting for age and education level, and whether this association varies by age. The findings aim to inform state public health departments in determining whether to incorporate sleep health education into existing healthy aging programs.
+
+[^1]: RAND HRS Longitudinal File 2022 (Version 2). Health and Retirement Study, University of Michigan. <https://hrsdata.isr.umich.edu/data-products/rand>
+
+Survey-weighted multiple linear regression analysis of 11,791 respondents indicates that high sleep quality is significantly associated with better cognitive performance, even after accounting for age and education. After accounting for age and education, respondents reporting high sleep quality had expected cognitive scores 0.759 points higher than those reporting low sleep quality (95% CI: 0.493–1.025). However, the primary multiple linear regression analysis provided insufficient evidence that this association varies by age. Based on these findings, we recommend incorporating sleep health education into existing healthy aging programs and evaluating its effectiveness before broader implementation. Further research is needed to establish causal relationships and account for other health-related factors.
+
+### 2. Background and Motivation
+
+Previous studies have identified associations between sleep quality and cognitive performance among older adults (Gildner et al., 2014).[^2] However, evidence remains mixed, as McSorley et al. (2019) found little association between self-reported sleep characteristics and cognitive function among older U.S. adults.[^3] Unlike age and educational background, sleep quality is a potentially modifiable factor that public health departments may address through wellness programs and health education.
+
+[^2]: Gildner et al. (2014). *Associations Between Sleep Duration, Sleep Quality, and Cognitive Test Performance Among Older Adults From Six Middle Income Countries.* <https://doi.org/10.5664/jcsm.3782>
+
+[^3]: McSorley et al. (2019). *Associations of Sleep Characteristics With Cognitive Function and Decline Among Older Adults.* <https://pubmed.ncbi.nlm.nih.gov/30759177>
+
+Preliminary survey-weighted analysis indicates slightly higher median cognitive scores among respondents with high sleep quality, although scores overlap substantially across all three groups. Cognitive scores also tend to decrease with age. These findings motivate further analysis accounting for age and education.
+
+```{r}
+#| label: fig-sleep-quality
+#| fig-cap: "Survey-Weighted Distribution of Cognitive Scores by Sleep Quality"
+#| fig-height: 2.2
+#| fig-width: 6
+#| fig-align: center
+#| fig-pos: "H"
+
+# Survey-weighted boxplot for sleep quality and cognitive score
+ggplot(
+  hrs_weight$variables %>%
+    filter(!is.na(r16sleeprt), !is.na(r16cog27)),
+  aes(x = r16sleeprt, y = r16cog27, weight = r16wtcrnh)
+) +
+  geom_boxplot() +
+  labs(
+    title = "Cognitive Score by Sleep Quality",
+    x = "Sleep Quality",
+    y = "Cognitive Score"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 9),
+    axis.title = element_text(size = 8),
+    axis.text = element_text(size = 7)
+  )
+```
+
+### 3. Key Findings
+
+Both survey-weighted multiple linear regression and ordinal regression analyses were conducted using 11,791 respondents from Wave 16 (2022) of the Health and Retirement Study. Multiple linear regression was selected as the primary model because it retains the original cognitive scores and provides more straightforward interpretations, while ordinal regression was conducted as a supplementary analysis.
+
+After controlling for age and education level, sleep quality was found to be significantly associated with cognitive performance (p \< 0.001). However, the primary multiple linear regression analysis provided insufficient evidence that this association varies by age (p = 0.607). The supplementary ordinal regression identified a statistically significant sleep quality × age interaction (p = 0.022), suggesting that the relationship may vary by age. However, this finding should be interpreted with caution.
+
+Holding age and education level constant, respondents with high sleep quality had expected cognitive scores 0.759 points higher than respondents with low sleep quality (95% CI: 0.493–1.025, p \< 0.001). Respondents with medium sleep quality had expected cognitive scores 0.180 points higher than those with low sleep quality; however, this difference was not statistically significant (95% CI: −0.090–0.449, p = 0.188). Although statistically significant, the estimated difference of 0.759 points is modest relative to the 27-point cognitive scale, and its practical significance remains uncertain. This supports further evaluation before broader implementation of sleep health initiatives.
+
+| Sleep quality (vs. low) | Estimate |     95% CI      | P-value |
+|:------------------------|---------:|:---------------:|--------:|
+| Medium                  |    0.180 | −0.090 to 0.449 |   0.188 |
+| High                    |    0.759 | 0.493 to 1.025  | \<0.001 |
+
+: Adjusted Differences in Cognitive Scores by Sleep Quality
+
+*Note: Estimates are adjusted for age and educational attainment.*
+
+Each additional year of age was associated with a 0.136-point decrease in expected cognitive score, holding sleep quality and education level constant. Moreover, higher educational attainment was positively associated with cognitive performance relative to respondents with less than a high school education.
+
+Detailed regression results and model assessments are presented in the technical appendix.
+
+\enlargethispage{2\baselineskip}
+
+### 4. Recommendations and Limitations
+
+Based on our findings, state public health departments should consider incorporating sleep health education and the promotion of healthy sleep habits into existing healthy aging programs. We recommend evaluating these initiatives before committing to broader implementation.
+
+These recommendations should be considered in light of several limitations, including potential selection and measurement bias, other health-related factors, and the cross-sectional nature of the study. Our findings establish an association rather than a causal relationship. Further research is needed to determine whether improvements in sleep quality lead to better cognitive outcomes.
+
+\newpage
+
+## PART 2 — TECHNICAL APPENDIX
+
+### A1. Data
+
+#### A1.1 Data Preparation and Survey Design
+
+Data were extracted from the RAND HRS Longitudinal File 2022 (Version 2), retaining Wave 16 respondent characteristics and relevant survey design variables. Records with entirely missing Wave 16 respondent and spouse information, missing or non-positive survey weights, or missing sampling design information were excluded. Respondent-level survey weights for community-dwelling and nursing home residents, 80 strata, and 160 sampling clusters were incorporated to account for the complex survey design. After excluding incomplete observations, the final analytic sample consisted of 11,791 respondents.
+
+```{r}
+#| echo: false
+#| label: tbl-cleaning-summary
+#| tbl-cap: "Sample Selection and Missing Observations"
+
+data.frame(
+  Description = c(
+    "Records after initial data cleaning",
+    "Excluded during survey design screening",
+    "Remaining after survey screening",
+    "Missing cognitive score",
+    "Missing sleep quality",
+    "Missing age",
+    "Missing education level",
+    "Missing one or more model variables",
+    "Final analytic sample"
+  ),
+  N = format(
+    c(
+      nrow(hrs),
+      nrow(hrs) - nrow(hrs_weight$variables),
+      nrow(hrs_weight$variables),
+      sum(is.na(hrs_weight$variables$r16cog27)),
+      sum(is.na(hrs_weight$variables$r16sleeprt)),
+      sum(is.na(hrs_weight$variables$r16agey_e)),
+      sum(is.na(hrs_weight$variables$raeduc)),
+      nrow(hrs_weight$variables) - nrow(hrs_analysis$variables),
+      nrow(hrs_analysis$variables)
+    ),
+    big.mark = ","
+  )
+) %>%
+  knitr::kable(
+    booktabs = TRUE,
+    align = c("l", "r"),
+    row.names = FALSE
+  ) %>%
+  kableExtra::footnote(
+    general = "Missing counts may overlap between variables.",
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
+  )
+```
+
+#### A1.2 Survey-Weighted Descriptive Statistics
+
+The survey-weighted descriptive statistics summarize 12,395 respondents before complete-case exclusion. Variable-specific missing observations were excluded from each summary.
+
+```{r}
+#| echo: false
+#| label: tbl-descriptive-summary
+#| tbl-cap: "Survey-Weighted Descriptive Statistics"
+
+knitr::kable(
+  descriptive_summary,
+  col.names = c(
+    "Variable",
+    "Level",
+    "N (Weighted %)",
+    "Weighted Mean (SD)"
+  ),
+  align = c("l", "l", "r", "r"),
+  booktabs = TRUE,
+  row.names = FALSE
+) %>%
+  kableExtra::footnote(
+    general = "Respondent counts are unweighted, while percentages, means, and standard deviations are survey-weighted. Missing values were excluded separately for each variable.",
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE
+  )
+```
+
+```{r}
+#| include: false
+#| echo: false
+#| message: false
+#| warning: false
+#| label: fig-cognitive-relationships
+#| fig-cap: "Cognitive Performance by Sleep Quality and Age"
+#| fig-height: 2
+#| fig-width: 6
+#| fig-align: center
+#| fig-pos: "H"
+
+# Plot 1: Sleep quality
+p1 <- ggplot(
+  hrs_weight$variables %>%
+    filter(!is.na(r16sleeprt), !is.na(r16cog27)),
+  aes(x = r16sleeprt, y = r16cog27, weight = r16wtcrnh)
+) +
+  geom_boxplot() +
+  labs(
+    title = "By Sleep Quality",
+    x = "Sleep Quality",
+    y = "Cognitive Score"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+# Plot 2: Age
+p2 <- ggplot(
+  hrs_weight$variables %>%
+    filter(!is.na(r16agey_e), !is.na(r16cog27)),
+  aes(x = r16agey_e, y = r16cog27)
+) +
+  geom_point(alpha = 0.15, size = 0.3) +
+  geom_smooth(
+    aes(weight = r16wtcrnh),
+    method = "lm",
+    formula = y ~ x,
+    se = FALSE
+  ) +
+  labs(
+    title = "By Age",
+    x = "Age (years)",
+    y = "Cognitive Score"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+patchwork::wrap_plots(p1, p2, ncol = 2)
+```
+
+### **A2. Multiple Linear Regression**
+
+#### A2.1 **Multiple Linear Regression Model**
+
+We modeled the original cognitive score (0–27) using survey-weighted multiple linear regression, adjusting for age and education. The full model included sleep quality × age interactions:
+
+$$\begin{aligned}
+C_i &= \beta_0 + \beta_1 M_i + \beta_2 H_i + \beta_3 A_i
++ \boldsymbol{\gamma}^{\mathsf{T}}\mathbf{E}_i \\
+&\quad + \beta_8 M_i A_i + \beta_9 H_i A_i + \epsilon_i.
+\end{aligned}$$
+
+Here, $M_i$ and $H_i$ indicate medium and high sleep quality (reference: low), $A_i$ is age in years, and $\mathbf{E}_i$ contains education indicators (reference: less than high school). The reduced model omits the interaction terms. A survey-adjusted joint Wald test assessed the sleep × age interaction (p = 0.607); a second joint Wald test assessed sleep quality in the reduced model (p \< 0.001). Survey weights, strata and clusters were incorporated in both models.
+
+```{r}
+#| echo: false
+#| label: tbl-linear-full
+#| tbl-cap: "Full Survey-Weighted Multiple Linear Regression with Sleep Quality × Age Interaction"
+
+modelsummary::get_estimates(model_linear) %>%
+  mutate(
+    term = dplyr::recode(
+      term,
+      "(Intercept)" = "Intercept",
+      "r16sleeprtMedium" = "Medium sleep quality",
+      "r16sleeprtHigh" = "High sleep quality",
+      "r16agey_e" = "Age (years)",
+      "raeducGED" = "GED",
+      "raeducHigh school graduate" = "High school graduate",
+      "raeducSome college" = "Some college",
+      "raeducCollege and above" = "College and above",
+      "r16sleeprtMedium:r16agey_e" = "Medium sleep × Age",
+      "r16sleeprtHigh:r16agey_e" = "High sleep × Age"
+    )
+  ) %>%
+  transmute(
+    Variable = term,
+    Estimate = sprintf("%.3f", estimate),
+    SE = sprintf("%.3f", std.error),
+    `95% CI` = sprintf("[%.3f, %.3f]", conf.low, conf.high),
+    `p-value` = ifelse(
+      p.value < 0.001, "<0.001", sprintf("%.3f", p.value)
+    )
+  ) %>%
+  knitr::kable(
+    booktabs = TRUE,
+    row.names = FALSE,
+    align = c("l", "r", "r", "c", "r")
+  ) %>%
+  kableExtra::kable_styling(
+    latex_options = c("hold_position", "scale_down"),
+    font_size = 8
+  ) %>%
+  kableExtra::footnote(
+    general = paste0(
+      "N = ", format(nobs(model_linear), big.mark = ","), ". ",
+      "The model accounts for survey weights, stratification, ",
+      "and clustering. Reference categories are low sleep quality ",
+      "and less than high school education. Sleep-quality main effects ",
+      "are evaluated at age zero as age was not centered. ",
+      "CI = confidence interval."
+    ),
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
+  )
+```
+
+```{r}
+#| echo: false
+#| label: tbl-linear-reduced
+#| tbl-cap: "Reduced Survey-Weighted Multiple Linear Regression without Interaction"
+
+modelsummary::get_estimates(model_reduced) %>%
+  mutate(
+    term = dplyr::recode(
+      term,
+      "(Intercept)" = "Intercept",
+      "r16sleeprtMedium" = "Medium sleep quality",
+      "r16sleeprtHigh" = "High sleep quality",
+      "r16agey_e" = "Age (years)",
+      "raeducGED" = "GED",
+      "raeducHigh school graduate" = "High school graduate",
+      "raeducSome college" = "Some college",
+      "raeducCollege and above" = "College and above"
+    )
+  ) %>%
+  transmute(
+    Variable = term,
+    Estimate = sprintf("%.3f", estimate),
+    SE = sprintf("%.3f", std.error),
+    `95% CI` = sprintf("[%.3f, %.3f]", conf.low, conf.high),
+    `p-value` = ifelse(
+      p.value < 0.001, "<0.001", sprintf("%.3f", p.value)
+    )
+  ) %>%
+  knitr::kable(
+    booktabs = TRUE,
+    row.names = FALSE,
+    align = c("l", "r", "r", "c", "r")
+  ) %>%
+  kableExtra::kable_styling(
+    latex_options = c("hold_position", "scale_down"),
+    font_size = 8
+  ) %>%
+  kableExtra::footnote(
+    general = paste0(
+      "N = ", format(nobs(model_reduced), big.mark = ","), ". ",
+      "The model accounts for survey weights, stratification, ",
+      "and clustering. Reference categories are low sleep quality ",
+      "and less than high school education. ",
+      "CI = confidence interval."
+    ),
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
+  )
+```
+
+#### A2.2 Model Assessment
+
+Residual-versus-fitted and Q-Q plots for both models indicated no substantial departures from linearity or normality, although mild heteroscedasticity and tail deviations were observed. Design-based standard errors accommodate unequal residual variance and the complex survey design. Removing the interaction terms did not substantially change these patterns.
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+#| label: fig-linear-diagnostics
+#| fig-cap: "Diagnostic Plots for the Full Survey-Weighted Multiple Linear Regression Model"
+#| fig-height: 2
+#| fig-width: 6
+#| fig-align: center
+#| fig-pos: "H"
+
+# Extract fitted values and residuals
+diagnostics_linear <- data.frame(
+  fitted = fitted(model_linear),
+  residuals = residuals(model_linear, type = "response")
+)
+
+# Residuals vs. fitted values plot
+p1 <- ggplot(diagnostics_linear, aes(x = fitted, y = residuals)) +
+  geom_point(alpha = 0.15, size = 0.3) +
+  geom_hline(
+    yintercept = 0,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_smooth(
+    method = "loess",
+    formula = y ~ x,
+    se = FALSE,
+    color = "blue"
+  ) +
+  labs(
+    title = "Residuals vs. Fitted Values",
+    x = "Fitted Values",
+    y = "Residuals"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+# Normal Q-Q plot
+p2 <- ggplot(diagnostics_linear, aes(sample = residuals)) +
+  stat_qq(alpha = 0.3, size = 0.3) +
+  stat_qq_line(color = "red") +
+  labs(
+    title = "Normal Q-Q Plot",
+    x = "Theoretical Quantiles",
+    y = "Sample Quantiles"
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 7)
+  )
+
+# Combine plots with a smaller figure note
+patchwork::wrap_plots(p1, p2, ncol = 2) +
+  patchwork::plot_annotation(
+    caption = paste0(
+      "Note: The diagonal bands in the residuals versus fitted ",
+      "values plot are attributable\n",
+      "to the discrete nature of the cognitive score, ",
+      "which ranges from 0 to 27."
+    ),
+    theme = theme(
+      plot.caption = element_text(
+        size = 6.5,
+        hjust = 0.5,
+        face = "italic"
+      )
+    )
+  )
+```
+
+#### A2.3 Model Performance and Selection
+
+Both models had similar weighted R² (approximately 0.232) and RMSE (approximately 3.872), with fitted values within the 0–27 score range. Weighted VIFs exceeded 130 for sleep indicators and interactions in the uncentered full model; centering age at 70 reduced VIFs below 5 except for age (6.802). The reduced model showed VIFs of 1.021–3.038. Modified Cook's distance (threshold 3) flagged 19.19% of full-model observations versus 2.10% of reduced-model observations; all were retained because flagged records were not identified as erroneous. Given the nonsignificant interaction and comparable fit, the reduced model was selected for parsimony.
+
+### **A3. Ordinal Regression**
+
+#### **A3.1 Proportional Odds Model**
+
+As a supplementary analysis, cognitive scores were grouped into Langa–Weir categories: dementia (0–6), cognitive impairment without dementia (CIND, 7–11), and normal cognition (12–27).[^4] A survey-weighted proportional odds model included sleep quality, age centered at 65 and measured in decades, education, and sleep quality × age interactions.
+
+[^4]: Crimmins et al. (2011). *Assessment of Cognition Using Surveys and Neuropsychological Assessment.* <https://doi.org/10.1093/geronb/gbr048>
+
+$$\log\left(\frac{P(Y_i\le k)}{1-P(Y_i\le k)}\right)=\theta_k-\mathbf{x}_i^{\mathsf{T}}\boldsymbol{\beta}$$
+
+$Y_i$ is the ordered cognitive status, $\theta_k$ is the cut-point intercept, and $\mathbf{x}_i$ contains the predictors above, with age expressed as $(Age_i-65)/10$. The two cumulative splits are dementia versus CIND or normal cognition, and dementia or CIND versus normal cognition. The proportional odds assumption requires common coefficients across both splits. Reference categories are low sleep quality and less than high school education.
+
+#### **A3.2 Proportional Odds Model Results**
+
+```{r}
+#| echo: false
+#| label: tbl-ordinal-results
+#| tbl-cap: "Survey-Weighted Ordinal Regression Results"
+
+ord_table %>%
+  # Exclude cut-point intercepts
+  filter(!grepl("\\|", term)) %>%
+  mutate(
+    term = dplyr::recode(
+      term,
+      "r16sleeprtMedium" = "Medium sleep quality",
+      "r16sleeprtHigh" = "High sleep quality",
+      "age10" = "Age (per 10 years)",
+      "raeducGED" = "GED",
+      "raeducHigh school graduate" = "High school graduate",
+      "raeducSome college" = "Some college",
+      "raeducCollege and above" = "College and above",
+      "r16sleeprtMedium:age10" = "Medium sleep × Age",
+      "r16sleeprtHigh:age10" = "High sleep × Age"
+    )
+  ) %>%
+  transmute(
+    Variable = term,
+    Estimate = sprintf("%.3f", estimate),
+    SE = sprintf("%.3f", std.error),
+    OR = sprintf("%.3f", OR),
+    `95% CI (OR)` = sprintf("[%.3f, %.3f]", conf.low, conf.high),
+    `p-value` = ifelse(
+      p.value < 0.001, "<0.001", sprintf("%.3f", p.value)
+    )
+  ) %>%
+  knitr::kable(
+    booktabs = TRUE,
+    row.names = FALSE,
+    align = c("l", "r", "r", "r", "c", "r")
+  ) %>%
+  kableExtra::kable_styling(
+    latex_options = c("hold_position", "scale_down"),
+    font_size = 8
+  ) %>%
+  kableExtra::footnote(
+    general = paste0(
+      "N = ", format(nrow(ord_df), big.mark = ","), ". ",
+      "Estimates are on the log-odds scale; odds ratios are ",
+      "exponentiated estimates. Standard errors and p-values ",
+      "are design-based (survey-adjusted Wald tests, design df = ",
+      degf(hrs_ord), "). Cut-point intercepts are omitted."
+    ),
+    general_title = "Note: ",
+    footnote_as_chunk = TRUE,
+    threeparttable = TRUE,
+    fixed_small_size = FALSE
+  )
+```
+
+Unlike the primary linear model, the ordinal model identified a significant sleep × age interaction (survey-adjusted Wald test: F(2, 71) = 4.04, p = 0.022). At age 65 and holding education fixed, the odds of being in a higher cognitive category were 1.73 times as high for high versus low sleep quality (p \< 0.001); medium versus low did not differ significantly (OR = 1.17, p = 0.159). For low sleep quality, an additional decade of age was associated with 41% lower odds of a higher category. The high-versus-low sleep odds ratio was multiplied by 0.78 per decade (p = 0.007), while the medium-versus-low interaction was nonsignificant (OR = 0.87, p = 0.171). College and above was associated with 13.09 times the odds of a higher category relative to less than high school, holding age and sleep quality fixed. These estimates warrant caution given the diagnostic concerns below.
+
+#### **A3.3 Ordinal Regression Model Assessment**
+
+Estimated logits from two survey-weighted cumulative logistic models showed departures from parallelism, especially for GED. Formal tests on an unweighted model fitted to the same sample rejected proportional odds (Brant, p \< 0.001) and indicated potential lack of fit (Lipsitz, p = 0.043). An unweighted multinomial model had a lower AIC (13,173 vs. 13,194). Although these formal tests do not directly assess the survey-weighted model, the results raise concerns about proportional odds and fit. The ordinal findings, particularly education estimates and the interaction, are therefore supplementary and should be interpreted cautiously.
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+#| label: fig-cumulative-logits
+#| fig-cap: "Estimated Logits for Each Cumulative Split"
+#| fig-height: 2
+#| fig-width: 6.5
+#| fig-align: center
+#| fig-pos: "H"
+
+# Graphical assessment of proportional odds assumption
+ggplot(
+  logit_df,
+  aes(
+    x = level,
+    y = logit,
+    color = cut_point,
+    group = cut_point
+  )
+) +
+  geom_point(size = 1.3) +
+  geom_line(linewidth = 0.5) +
+  facet_wrap(
+    ~ predictor,
+    scales = "free_x"
+  ) +
+  labs(
+    x = NULL,
+    y = "Estimated logit",
+    color = "Cut point"
+  ) +
+  scale_x_discrete(
+    labels = scales::label_wrap(10)
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    strip.text = element_text(size = 8),
+    axis.title = element_text(size = 7),
+    axis.text.x = element_text(size = 6.5),
+    axis.text.y = element_text(size = 7),
+    legend.title = element_text(size = 7),
+    legend.text = element_text(size = 7),
+    legend.position = "right",
+    panel.spacing = grid::unit(0.4, "cm")
+  )
+```
+
+#### **A3.4 Predicted Probabilities**
+
+Holding education at high school graduate, predicted probabilities of normal cognition for high versus low sleep quality were 89.5% versus 83.1% at age 65 and 64.5% versus 63.3% at age 85. The difference narrows with age and may reverse, although uncertainty remains. Intervals were simulated using the design-based covariance matrix.
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+#| label: fig-ordinal-probabilities
+#| fig-cap: "Predicted Probability of Each Cognitive Status by Age and Sleep Quality (95% CI)"
+#| fig-height: 1.6
+#| fig-width: 6
+#| fig-align: center
+#| fig-pos: "H"
+
+# Fit weighted proportional odds model for prediction
+fit_ord_pw <- polr(
+  cog_status ~ r16sleeprt * age10 + raeduc,
+  data = ord_df %>%
+    mutate(w = r16wtcrnh / mean(r16wtcrnh)),
+  weights = w,
+  Hess = TRUE
+)
+
+# Prediction grid
+new_data <- expand_grid(
+  r16sleeprt = factor(
+    c("Low", "Medium", "High"),
+    levels = c("Low", "Medium", "High")
+  ),
+  r16agey_e = 55:90,
+  raeduc = factor(
+    "High school graduate",
+    levels = levels(ord_df$raeduc)
+  )
+) %>%
+  mutate(age10 = (r16agey_e - 65) / 10)
+
+# Point estimates
+pred_point <- predict(
+  fit_ord_pw,
+  newdata = new_data,
+  type = "probs"
+)
+
+# Survey-adjusted 95% confidence intervals
+set.seed(702)
+
+beta_nm <- names(fit_ord_pw$coefficients)
+zeta_nm <- names(fit_ord_pw$zeta)
+param_nm <- c(beta_nm, zeta_nm)
+
+ord_params <- coef(fit_ord_w)
+ord_vcov <- vcov(fit_ord_w)
+
+draws <- MASS::mvrnorm(
+  1000,
+  mu = ord_params[param_nm],
+  Sigma = ord_vcov[param_nm, param_nm]
+)
+
+fit_draw <- fit_ord_pw
+
+sim_probs <- sapply(seq_len(nrow(draws)), function(i) {
+  fit_draw$coefficients <- draws[i, beta_nm]
+  fit_draw$zeta <- draws[i, zeta_nm]
+  
+  as.vector(
+    predict(fit_draw, newdata = new_data, type = "probs")
+  )
+})
+
+# Combine predicted probabilities and confidence intervals
+pred_probs <- expand_grid(
+  cog_status = c("Dementia", "CIND", "Normal"),
+  row = seq_len(nrow(new_data))
+) %>%
+  mutate(
+    r16sleeprt = new_data$r16sleeprt[row],
+    r16agey_e = new_data$r16agey_e[row],
+    prob = as.vector(pred_point),
+    lower = apply(sim_probs, 1, quantile, probs = 0.025),
+    upper = apply(sim_probs, 1, quantile, probs = 0.975),
+    cog_status = factor(
+      cog_status,
+      levels = c("Dementia", "CIND", "Normal")
+    )
+  )
+
+# Plot predicted probabilities
+ggplot(
+  pred_probs,
+  aes(
+    x = r16agey_e,
+    y = prob,
+    color = r16sleeprt,
+    fill = r16sleeprt
+  )
+) +
+  geom_ribbon(
+    aes(ymin = lower, ymax = upper),
+    alpha = 0.15,
+    color = NA
+  ) +
+  geom_line(linewidth = 0.5) +
+  facet_wrap(~ cog_status, scales = "free_y") +
+  labs(
+    x = "Age (years)",
+    y = "Predicted probability",
+    color = "Sleep quality",
+    fill = "Sleep quality"
+  ) +
+  theme_minimal(base_size = 7) +
+  theme(
+    strip.text = element_text(size = 7),
+    axis.title = element_text(size = 7),
+    axis.text = element_text(size = 6.5),
+    legend.title = element_text(size = 7),
+    legend.text = element_text(size = 6.5),
+    legend.position = "right",
+    plot.margin = margin(2, 2, 2, 2)
+  )
+```
+
+#### A4. Limitations and Future Analysis
+
+Potential household-level dependence, complete-case selection bias, and self-report measurement bias remain. Future analyses should examine household clustering, missing-data patterns, and alternative sleep measures. Because cross-sectional associations do not establish causality, longitudinal data or randomized trials could clarify temporal and causal relationships. Additional confounders, including diabetes, hypertension, and depressive symptoms, should be considered; survey-weighted multinomial regression could relax the ordinal proportional odds assumption.
